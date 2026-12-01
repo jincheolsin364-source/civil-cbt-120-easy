@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous">
-  <link rel="stylesheet" href="./styles.css?v=7">
+  <link rel="stylesheet" href="./styles.css?v=8">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" integrity="sha384-43gviWU0YVjaDtb/GhzOouOXtZMP/7XUzwPTstBeZFe/+rCMvRwr4yROQP43s0Xk" crossorigin="anonymous"></script>
 </head>
@@ -29,6 +29,7 @@
         </div>
       </div>
       <div class="header-actions">
+        <button class="icon-btn" id="btnOpenSync" type="button" title="핸드폰 ↔ 컴퓨터 오답노트·풀이 기록 실시간 동기화">☁️ 동기화</button>
         <button class="icon-btn" id="btnOpenGlossary" type="button" title="초등학생 눈높이 토목 용어·개념 사전">📖 용어사전</button>
         <button class="icon-btn" id="btnOpenVoiceSettings" type="button" title="음성 속도·목소리 설정">🔊 음성설정</button>
         <button class="icon-btn hidden" id="btnInstallPwa" type="button">📲 설치</button>
@@ -103,6 +104,7 @@
       <div class="section-card">
         <div class="section-title">
           <span>📚 오답노트 &amp; 북마크</span>
+          <button type="button" class="btn btn-sm" id="btnOpenSyncCard">☁️ 폰↔PC 동기화 <span id="syncBadgeInline" style="opacity:.8;"></span></button>
         </div>
         <div class="quick-row">
           <div class="stat-card" id="cardWrongNote" role="button" tabindex="0">
@@ -342,6 +344,47 @@
     </div>
   </div>
 
+  <!-- 핸드폰 ↔ 컴퓨터 실시간 동기화 모달 -->
+  <div class="modal-backdrop hidden" id="syncModal" role="dialog" aria-modal="true" aria-label="핸드폰 컴퓨터 기록 동기화">
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <strong>☁️ 핸드폰 ↔ 컴퓨터 실시간 동기화</strong>
+        <button class="icon-btn" id="btnCloseSync" type="button">✕ 닫기</button>
+      </div>
+      <div class="modal-body voice-settings-body">
+        <p style="margin:0;font-size:.9rem;color:var(--text-light);line-height:1.5;">
+          핸드폰 앱과 컴퓨터 브라우저에 <strong>같은 동기화 코드</strong>를 한 번만 입력해 두면, 오답노트·북마크·진행 중인 모의고사가 자동으로 합쳐져 동기화됩니다.
+        </p>
+        <div class="setting-field">
+          <label for="syncKeyInput">동기화 코드 (4자 이상 · 본인만 아는 영문/숫자 추천)</label>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="syncKeyInput" class="search-input" placeholder="예: civil-4829" maxlength="64" autocomplete="off">
+            <button type="button" class="btn btn-sm" id="btnGenSyncKey" title="새 랜덤 코드 만들기">🎲 자동생성</button>
+          </div>
+          <small class="setting-help" id="syncStatusText">현재 상태: 미연결 (이 기기에만 저장 중)</small>
+        </div>
+        <div class="setting-test-row" style="flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" id="btnConnectSync">🔄 연결 및 지금 동기화</button>
+          <button type="button" class="btn hidden" id="btnDisconnectSync">연결 해제</button>
+        </div>
+        <div id="syncShareBox" class="hidden" style="background:var(--bg-soft, #f1f5f9);padding:10px 12px;border-radius:10px;font-size:.84rem;">
+          <div style="font-weight:600;margin-bottom:6px;">📱 다른 기기 1초 연결 링크</div>
+          <div style="word-break:break-all;color:var(--primary, #1d4ed8);margin-bottom:8px;" id="syncShareUrl"></div>
+          <button type="button" class="btn btn-sm" id="btnCopySyncLink">📋 연결 링크 복사 (카톡 나에게 보내기용)</button>
+        </div>
+        <hr style="border:none;border-top:1px solid var(--border, #e2e8f0);margin:4px 0;">
+        <div class="setting-field">
+          <label>오프라인 파일 백업 / 복원 (선택)</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" id="btnExportBackup">💾 기록 파일 저장</button>
+            <button type="button" class="btn btn-sm" id="btnImportBackup">📂 기록 파일 불러오기</button>
+            <input type="file" id="importFileInput" accept="application/json,.json" class="hidden">
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 도면 확대 Lightbox -->
   <div class="zoom-backdrop hidden" id="zoomModal" role="dialog" aria-modal="true" aria-label="도면 확대">
     <div class="zoom-box">
@@ -356,11 +399,11 @@
     <span id="loadingToastText">문제를 불러오는 중...</span>
   </div>
 
-  <script src="./data/index.js?v=7"></script>
-  <script src="./data/concept_bank.js?v=7"></script>
-  <script src="./supertonic_web.js?v=7"></script>
-  <script src="./tts.js?v=7"></script>
-  <script src="./easy_explainer.js?v=7"></script>
-  <script src="./app.js?v=7"></script>
+  <script src="./data/index.js?v=8"></script>
+  <script src="./data/concept_bank.js?v=8"></script>
+  <script src="./supertonic_web.js?v=8"></script>
+  <script src="./tts.js?v=8"></script>
+  <script src="./easy_explainer.js?v=8"></script>
+  <script src="./app.js?v=8"></script>
 </body>
 </html>

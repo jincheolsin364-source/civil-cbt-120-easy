@@ -1,0 +1,24 @@
+{
+  "name": "civil-cbt-120-easy",
+  "version": "1.0.0",
+  "description": "- **라이브 웹앱 (Vercel)**: https://civil-cbt-120-easy.vercel.app/ - **수록 범위**: 2003~2026년 **61회차 · 7,320문제** (2023년 2·3회, 2024년 1회 기출 + 2026년 1회 모의고사 & 도면 125장 포함)",
+  "main": "app.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jincheolsin364-source/civil-cbt-120-easy.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/jincheolsin364-source/civil-cbt-120-easy/issues"
+  },
+  "homepage": "https://github.com/jincheolsin364-source/civil-cbt-120-easy#readme",
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
+  }
+}

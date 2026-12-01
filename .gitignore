@@ -16,8 +16,13 @@ __pycache__/
 *.pyo
 *.log
 
+# Node dependencies
+node_modules/
+
 # Local backup / OS junk
 original/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+.env*

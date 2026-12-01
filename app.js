@@ -13,8 +13,13 @@
 
   const STORAGE_KEYS = {
     wrong: 'civil_cbt_easy_wrong_ids_v1',
+    wrongMeta: 'civil_cbt_easy_wrong_meta_v1',
     bookmarks: 'civil_cbt_easy_bookmarks_v1',
+    bmMeta: 'civil_cbt_easy_bm_meta_v1',
     session: 'civil_cbt_easy_active_session_v1',
+    sessionUpdatedAt: 'civil_cbt_easy_session_ts_v1',
+    syncKey: 'civil_cbt_easy_sync_key_v1',
+    syncAt: 'civil_cbt_easy_sync_at_v1',
     theme: 'civil_cbt_easy_theme_v1',
     autoNext: 'civil_cbt_easy_autonext_v1',
     expTab: 'civil_cbt_easy_exptab_v1'
@@ -109,9 +114,59 @@
   function saveSet(key, set) {
     try { localStorage.setItem(key, JSON.stringify(Array.from(set))); } catch {}
   }
+  function loadMeta(key, fallbackSet) {
+    const out = {};
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) || 'null');
+      if (raw && typeof raw === 'object') {
+        for (const [id, ent] of Object.entries(raw)) {
+          if (id.includes('-') && ent && typeof ent === 'object') {
+            out[id] = { v: ent.v ? 1 : 0, t: Number(ent.t) || 0 };
+          }
+        }
+      }
+    } catch {}
+    const now = Date.now();
+    for (const id of fallbackSet) {
+      if (!out[id]) out[id] = { v: 1, t: now };
+    }
+    return out;
+  }
+  function saveMeta(key, meta) {
+    try { localStorage.setItem(key, JSON.stringify(meta)); } catch {}
+  }
 
   const wrongIds = loadSet(STORAGE_KEYS.wrong);
   const bookmarkIds = loadSet(STORAGE_KEYS.bookmarks);
+  let wrongMeta = loadMeta(STORAGE_KEYS.wrongMeta, wrongIds);
+  let bmMeta = loadMeta(STORAGE_KEYS.bmMeta, bookmarkIds);
+  let activeSessionUpdatedAt = Number(localStorage.getItem(STORAGE_KEYS.sessionUpdatedAt) || '0') || 0;
+  let syncKey = (localStorage.getItem(STORAGE_KEYS.syncKey) || '').trim();
+  let lastSyncAt = Number(localStorage.getItem(STORAGE_KEYS.syncAt) || '0') || 0;
+  let syncDebounce = null;
+  let syncInFlight = false;
+
+  function addWrongId(qId, skipSync) {
+    wrongIds.add(qId);
+    wrongMeta[qId] = { v: 1, t: Date.now() };
+    saveSet(STORAGE_KEYS.wrong, wrongIds);
+    saveMeta(STORAGE_KEYS.wrongMeta, wrongMeta);
+    if (!skipSync) scheduleSync();
+  }
+  function removeWrongId(qId, skipSync) {
+    wrongIds.delete(qId);
+    wrongMeta[qId] = { v: 0, t: Date.now() };
+    saveSet(STORAGE_KEYS.wrong, wrongIds);
+    saveMeta(STORAGE_KEYS.wrongMeta, wrongMeta);
+    if (!skipSync) scheduleSync();
+  }
+  function setBookmarkState(qId, on) {
+    if (on) bookmarkIds.add(qId); else bookmarkIds.delete(qId);
+    bmMeta[qId] = { v: on ? 1 : 0, t: Date.now() };
+    saveSet(STORAGE_KEYS.bookmarks, bookmarkIds);
+    saveMeta(STORAGE_KEYS.bmMeta, bmMeta);
+    scheduleSync();
+  }
 
   let selectedMode = 'practice';
   let subjectPickCount = 20;
@@ -375,10 +430,148 @@
 
   function persistSession() {
     if (!activeQuiz || activeQuiz.isReview) return;
-    try { localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(activeQuiz)); } catch {}
+    activeSessionUpdatedAt = Date.now();
+    try {
+      localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(activeQuiz));
+      localStorage.setItem(STORAGE_KEYS.sessionUpdatedAt, String(activeSessionUpdatedAt));
+    } catch {}
+    scheduleSync();
   }
   function clearSavedSession() {
-    try { localStorage.removeItem(STORAGE_KEYS.session); } catch {}
+    activeSessionUpdatedAt = Date.now();
+    try {
+      localStorage.removeItem(STORAGE_KEYS.session);
+      localStorage.setItem(STORAGE_KEYS.sessionUpdatedAt, String(activeSessionUpdatedAt));
+    } catch {}
+    scheduleSync();
+  }
+
+  /* ---------------- Cloud Sync Engine (Phone <-> PC via /api/sync) ---------------- */
+  function updateSyncUI(customMsg) {
+    const badge = $('syncBadgeInline');
+    const hdrBtn = $('btnOpenSync');
+    const statusEl = $('syncStatusText');
+    const discBtn = $('btnDisconnectSync');
+    const shareBox = $('syncShareBox');
+    const shareUrlEl = $('syncShareUrl');
+    const keyInput = $('syncKeyInput');
+
+    if (syncKey) {
+      const timeStr = lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '대기';
+      if (badge) badge.textContent = `· 연결됨 (${timeStr})`;
+      if (hdrBtn) hdrBtn.textContent = '☁️ 동기화 ✓';
+      if (statusEl) statusEl.textContent = customMsg || `✅ 코드 "${syncKey}" 연결됨 · 최근 동기화 ${timeStr}`;
+      if (discBtn) discBtn.classList.remove('hidden');
+      if (shareBox && shareUrlEl) {
+        const url = `${location.origin}${location.pathname}?sync=${encodeURIComponent(syncKey)}`;
+        shareUrlEl.textContent = url;
+        shareBox.classList.remove('hidden');
+      }
+      if (keyInput && document.activeElement !== keyInput) keyInput.value = syncKey;
+    } else {
+      if (badge) badge.textContent = '';
+      if (hdrBtn) hdrBtn.textContent = '☁️ 동기화';
+      if (statusEl) statusEl.textContent = customMsg || '현재 상태: 미연결 (이 기기에만 저장 중)';
+      if (discBtn) discBtn.classList.add('hidden');
+      if (shareBox) shareBox.classList.add('hidden');
+    }
+  }
+
+  function buildSyncPayload() {
+    let savedQuiz = null;
+    try { savedQuiz = JSON.parse(localStorage.getItem(STORAGE_KEYS.session) || 'null'); } catch {}
+    return {
+      v: 1,
+      updatedAt: Date.now(),
+      wrongMeta,
+      bmMeta,
+      activeQuiz: savedQuiz,
+      activeQuizUpdatedAt: activeSessionUpdatedAt
+    };
+  }
+
+  function applyMergedState(merged) {
+    if (!merged || typeof merged !== 'object') return;
+    if (merged.wrongMeta && typeof merged.wrongMeta === 'object') {
+      wrongMeta = merged.wrongMeta;
+      wrongIds.clear();
+      for (const [id, ent] of Object.entries(wrongMeta)) {
+        if (ent && ent.v) wrongIds.add(id);
+      }
+      saveSet(STORAGE_KEYS.wrong, wrongIds);
+      saveMeta(STORAGE_KEYS.wrongMeta, wrongMeta);
+    }
+    if (merged.bmMeta && typeof merged.bmMeta === 'object') {
+      bmMeta = merged.bmMeta;
+      bookmarkIds.clear();
+      for (const [id, ent] of Object.entries(bmMeta)) {
+        if (ent && ent.v) bookmarkIds.add(id);
+      }
+      saveSet(STORAGE_KEYS.bookmarks, bookmarkIds);
+      saveMeta(STORAGE_KEYS.bmMeta, bmMeta);
+    }
+    const remoteQuizT = Number(merged.activeQuizUpdatedAt || 0);
+    if (remoteQuizT > activeSessionUpdatedAt) {
+      activeSessionUpdatedAt = remoteQuizT;
+      try {
+        localStorage.setItem(STORAGE_KEYS.sessionUpdatedAt, String(remoteQuizT));
+        if (merged.activeQuiz && Array.isArray(merged.activeQuiz.qIds)) {
+          localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(merged.activeQuiz));
+        } else {
+          localStorage.removeItem(STORAGE_KEYS.session);
+        }
+      } catch {}
+    }
+    $('wrongCountBadge').textContent = wrongIds.size;
+    $('bookmarkCountBadge').textContent = bookmarkIds.size;
+    if (!screenHome.classList.contains('hidden')) {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.session) || 'null'); } catch {}
+      const resumeBanner = $('resumeBanner');
+      if (saved && Array.isArray(saved.qIds) && saved.qIds.length > 0) {
+        const answeredCount = Object.keys(saved.answers || {}).length;
+        $('resumeText').textContent = `진행 중: ${saved.title} (${answeredCount} / ${saved.qIds.length}문항 풀이)`;
+        resumeBanner.classList.remove('hidden');
+      } else {
+        resumeBanner.classList.add('hidden');
+      }
+    }
+  }
+
+  async function syncNow(silent = true) {
+    if (!syncKey || syncInFlight) return false;
+    syncInFlight = true;
+    if (!silent) updateSyncUI('🔄 서버와 동기화 중...');
+    try {
+      const res = await fetch('/api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: syncKey, data: buildSyncPayload() })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      if (json && json.data) {
+        applyMergedState(json.data);
+      }
+      lastSyncAt = Date.now();
+      try { localStorage.setItem(STORAGE_KEYS.syncAt, String(lastSyncAt)); } catch {}
+      updateSyncUI();
+      return true;
+    } catch (err) {
+      if (!silent) updateSyncUI(`⚠️ 동기화 실패: ${err.message}`);
+      return false;
+    } finally {
+      syncInFlight = false;
+    }
+  }
+
+  function scheduleSync() {
+    if (!syncKey) return;
+    clearTimeout(syncDebounce);
+    syncDebounce = setTimeout(() => { syncNow(true); }, 900);
   }
 
   /* ---------------- TTS UI Synchronization & Live Highlight ---------------- */
@@ -863,8 +1056,7 @@
 
     activeQuiz.answers[idx] = choiceNum;
     if (activeQuiz.mode === 'practice' && choiceNum !== q.a) {
-      wrongIds.add(q.i);
-      saveSet(STORAGE_KEYS.wrong, wrongIds);
+      addWrongId(q.i, true);
     }
 
     persistSession();
@@ -927,9 +1119,8 @@
       subjStats[q.s].total += 1;
       const chosen = activeQuiz.answers[i];
       if (chosen === q.a) { totalCorrect += 1; subjStats[q.s].correct += 1; }
-      else { wrongInRun.push(q.i); if (chosen !== undefined) wrongIds.add(q.i); }
+      else { wrongInRun.push(q.i); if (chosen !== undefined) addWrongId(q.i, true); }
     }
-    saveSet(STORAGE_KEYS.wrong, wrongIds);
     clearSavedSession();
 
     const avgScore = Math.round((totalCorrect / total) * 1000) / 10;
@@ -1189,18 +1380,16 @@
   $('btnBookmark').addEventListener('click', () => {
     if (!activeQuiz) return;
     const qId = activeQuiz.qIds[activeQuiz.cur];
-    if (bookmarkIds.has(qId)) bookmarkIds.delete(qId); else bookmarkIds.add(qId);
-    saveSet(STORAGE_KEYS.bookmarks, bookmarkIds);
-    const isBm = bookmarkIds.has(qId);
-    $('btnBookmark').textContent = isBm ? '★' : '☆';
-    $('btnBookmark').classList.toggle('active', isBm);
+    const nextOn = !bookmarkIds.has(qId);
+    setBookmarkState(qId, nextOn);
+    $('btnBookmark').textContent = nextOn ? '★' : '☆';
+    $('btnBookmark').classList.toggle('active', nextOn);
   });
 
   $('btnRemoveWrong').addEventListener('click', () => {
     if (!activeQuiz) return;
     const qId = activeQuiz.qIds[activeQuiz.cur];
-    wrongIds.delete(qId);
-    saveSet(STORAGE_KEYS.wrong, wrongIds);
+    removeWrongId(qId);
     $('btnRemoveWrong').classList.add('hidden');
   });
 
@@ -1284,10 +1473,103 @@
     }
   });
 
+  /* ---------------- Sync Modal & Backup/Restore Wiring ---------------- */
+  function openSyncModal() {
+    updateSyncUI();
+    $('syncModal').classList.remove('hidden');
+  }
+  function closeSyncModal() { $('syncModal').classList.add('hidden'); }
+
+  $('btnOpenSync')?.addEventListener('click', openSyncModal);
+  $('btnOpenSyncCard')?.addEventListener('click', openSyncModal);
+  $('btnCloseSync')?.addEventListener('click', closeSyncModal);
+  $('syncModal')?.addEventListener('click', (e) => { if (e.target === $('syncModal')) closeSyncModal(); });
+
+  $('btnGenSyncKey')?.addEventListener('click', () => {
+    const rand = Math.random().toString(36).slice(2, 6).toUpperCase() + '-' + Math.floor(1000 + Math.random() * 9000);
+    $('syncKeyInput').value = `civil-${rand}`;
+  });
+
+  $('btnConnectSync')?.addEventListener('click', async () => {
+    const val = ($('syncKeyInput').value || '').trim();
+    if (val.length < 4) {
+      alert('동기화 코드는 4자 이상 입력해 주세요. (또는 🎲 자동생성을 눌러 주세요)');
+      return;
+    }
+    syncKey = val;
+    try { localStorage.setItem(STORAGE_KEYS.syncKey, syncKey); } catch {}
+    await syncNow(false);
+  });
+
+  $('btnDisconnectSync')?.addEventListener('click', () => {
+    syncKey = '';
+    lastSyncAt = 0;
+    try {
+      localStorage.removeItem(STORAGE_KEYS.syncKey);
+      localStorage.removeItem(STORAGE_KEYS.syncAt);
+    } catch {}
+    $('syncKeyInput').value = '';
+    updateSyncUI();
+  });
+
+  $('btnCopySyncLink')?.addEventListener('click', async () => {
+    const url = $('syncShareUrl')?.textContent || '';
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      $('btnCopySyncLink').textContent = '✅ 링크 복사 완료! (카톡에 붙여넣기 하세요)';
+      setTimeout(() => { $('btnCopySyncLink').textContent = '📋 연결 링크 복사 (카톡 나에게 보내기용)'; }, 2500);
+    } catch {
+      prompt('아래 링크를 복사해 다른 기기에서 열어주세요:', url);
+    }
+  });
+
+  $('btnExportBackup')?.addEventListener('click', () => {
+    const data = buildSyncPayload();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `civil-cbt-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+
+  $('btnImportBackup')?.addEventListener('click', () => $('importFileInput')?.click());
+  $('importFileInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt);
+      applyMergedState(parsed);
+      if (syncKey) await syncNow(false);
+      alert(`기록을 성공적으로 불러왔습니다! (오답노트 ${wrongIds.size}문제 · 북마크 ${bookmarkIds.size}문제)`);
+    } catch (err) {
+      alert('백업 파일을 읽을 수 없습니다: ' + err.message);
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && syncKey) syncNow(true);
+  });
+
   window.addEventListener('beforeunload', () => TTS.stop());
 
   /* ---------------- Deep-Link Initialization ---------------- */
   const params = new URLSearchParams(location.search);
+  const pSync = (params.get('sync') || '').trim();
+  if (pSync.length >= 4 && pSync.length <= 64) {
+    syncKey = pSync;
+    try { localStorage.setItem(STORAGE_KEYS.syncKey, syncKey); } catch {}
+    try {
+      params.delete('sync');
+      const cleanQs = params.toString();
+      history.replaceState(null, '', location.pathname + (cleanQs ? '?' + cleanQs : ''));
+    } catch {}
+  }
+
   const pSession = params.get('session');
   if (pSession && validSessionSet.has(pSession)) {
     const qIdx = Math.max(0, (Number(params.get('q')) || 1) - 1);
@@ -1297,4 +1579,6 @@
   } else {
     renderHome();
   }
+  updateSyncUI();
+  if (syncKey) syncNow(true);
 })();
