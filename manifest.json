@@ -1,18 +1,40 @@
 {
+  "id": "/",
   "name": "토목기사 필기 CBT 120제 · 쉬운 풀이 & 음성 듣기",
-  "short_name": "토목CBT 쉬운풀이",
-  "description": "2003~2022년 토목기사 필기 기출 6,840문제를 초등학생도 이해할 수 있는 쉬운 풀이와 자연스러운 한국어 음성 듣기로 학습하는 CBT 웹앱",
-  "start_url": "./",
+  "short_name": "토목CBT",
+  "description": "2003~2026년 61회차 7,320문제 · 초등학생도 이해하는 쉬운 풀이 & 다정한 AI 여성 음성",
+  "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#f1f5f9",
+  "orientation": "portrait-primary",
+  "background_color": "#f4f6fb",
   "theme_color": "#1d4ed8",
   "lang": "ko",
+  "categories": ["education", "books"],
   "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
     {
       "src": "./icons/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

@@ -177,18 +177,48 @@
     syncAutoReadUI(chkAutoReadModal.checked);
   });
 
-  /* ---------------- PWA Install ---------------- */
+  /* ---------------- PWA Service Worker & Android Install ---------------- */
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const isAndroid = /Android/i.test(navigator.userAgent || '');
+  const isInAppBrowser = /KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent || '');
+
+  if (isAndroid && !isStandalone) {
+    $('btnInstallPwa').classList.remove('hidden');
+    $('btnInstallPwa').textContent = '📲 앱 설치';
+  }
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredPrompt = e;
     $('btnInstallPwa').classList.remove('hidden');
+    $('btnInstallPwa').textContent = '📲 앱 설치';
   });
-  $('btnInstallPwa').addEventListener('click', async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
+
+  window.addEventListener('appinstalled', () => {
     deferredPrompt = null;
     $('btnInstallPwa').classList.add('hidden');
+  });
+
+  $('btnInstallPwa').addEventListener('click', async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      $('btnInstallPwa').classList.add('hidden');
+      return;
+    }
+    if (isInAppBrowser && isAndroid) {
+      const target = location.href.replace(/^https?:\/\//, '');
+      location.href = `intent://${target}#Intent;scheme=https;package=com.android.chrome;end`;
+      return;
+    }
+    alert('안드로이드 크롬(Chrome) 오른쪽 위 메뉴(⋮) → 「앱 설치」 또는 「홈 화면에 추가」를 누르면 바탕화면에 앱으로 설치됩니다!');
   });
 
   /* ---------------- Helpers ---------------- */
